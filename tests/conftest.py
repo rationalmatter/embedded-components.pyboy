@@ -11,7 +11,16 @@ import time
 import urllib.request
 from pathlib import Path
 from zipfile import ZipFile
-import git
+# GitPython is only needed by the three fixtures below that clone an external
+# repository to get their inputs, which already require network access and a
+# git executable. Importing it at module scope made the WHOLE suite
+# unimportable without it, including every test that needs neither — and
+# `pytest tests/test_utils.py` on a machine without GitPython is a reasonable
+# thing to do. Imported lazily instead, inside the fixtures that use it.
+try:
+    import git
+except ImportError:
+    git = None
 import pytest
 from filelock import FileLock
 
@@ -317,6 +326,8 @@ def vectroid_file():
 
 @pytest.fixture(scope="session")
 def git_tetris_ai():
+    if git is None:
+        pytest.skip("GitPython is not installed")
     if os.path.isfile("extras/README/7.gif") or platform.system() == "Windows":
         return None
 
@@ -345,6 +356,8 @@ def git_tetris_ai():
 
 @pytest.fixture(scope="session")
 def git_pyboy_rl():
+    if git is None:
+        pytest.skip("GitPython is not installed")
     if os.path.isfile("extras/README/6.gif") or platform.system() == "Windows":
         return None
 
@@ -368,6 +381,8 @@ def git_pyboy_rl():
 
 @pytest.fixture(scope="session")
 def git_pokemon_red_experiments():
+    if git is None:
+        pytest.skip("GitPython is not installed")
     if os.path.isfile("README/8.gif") or platform.system() == "Windows":
         return None
 
