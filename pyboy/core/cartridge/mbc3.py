@@ -29,8 +29,12 @@ class MBC3(BaseMBC):
                 value = 1
             self.rombank_selected = value % self.external_rom_count
         elif 0x4000 <= address < 0x6000:
-            if 0x08 <= value <= 0x0C:
-                # RTC register select
+            if self.rtc_enabled and 0x08 <= value <= 0x0C:
+                # RTC register select. Cartridge types 0x11, 0x12 and 0x13 are MBC3
+                # with no clock, and this window is the only way to reach one: with
+                # the register left inside it, the RAM write below calls through the
+                # empty clock field, which is a typed field and so is dereferenced
+                # without a check. A cartridge with no clock has nothing to select.
                 self.rambank_selected = value
             else:
                 self.rambank_selected = value % self.external_ram_count
@@ -45,7 +49,11 @@ class MBC3(BaseMBC):
             if self.rambank_enabled:
                 if self.rambank_selected <= 0x03:
                     self.rambanks[self.rambank_selected, address - 0xA000] = value
-                elif 0x08 <= self.rambank_selected <= 0x0C:
+                elif self.rtc_enabled and 0x08 <= self.rambank_selected <= 0x0C:
+                    # The `rtc_enabled` test is the one that keeps this from
+                    # dereferencing an empty field; the register select above
+                    # already refuses the window, so this is the second lock on
+                    # the same door rather than the only one.
                     self.rtc.setregister(self.rambank_selected, value)
                 # else:
                 #     logger.error("Invalid RAM bank selected: 0x%0.2x", self.rambank_selected)

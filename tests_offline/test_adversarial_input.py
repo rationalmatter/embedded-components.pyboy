@@ -11,10 +11,23 @@ compiled with bounds checking disabled. The governing rule these tests encode is
 
     *a restore may not admit any value that the live path cannot produce.*
 
-Each test therefore corrupts one field of an otherwise perfectly valid, correctly
-sized, correct-version state file and asserts that the emulator folds it back into
-the range normal emulation can reach. The corruption never changes the file length
-or the state version, so neither of those checks can catch it.
+Stated precisely, because the difference matters when reading the assertions. A
+restored value is folded with the SAME bound the live assignment sites use, and
+that bound is computed from the same cartridge or hardware metadata they use --
+so the fold is a no-op on everything a real run writes. Where one field is shared
+by several cartridge controllers, the bound is the widest of them: the ROM bank
+is folded modulo the banks on the cartridge, the RAM bank modulo the RAM banks on
+it, plus the clock-register window when the cartridge carries a clock. A restore
+can therefore still name a bank that the PARTICULAR controller in use would never
+select -- a controller that only ever selects bank 0 will accept a restored bank 2
+on a four-bank cartridge -- but never a cell outside the allocation, never a cell
+whose read and write sides disagree, and never a value that reaches a piece of
+hardware the cartridge does not have.
+
+Each test corrupts one field of an otherwise perfectly valid, correctly sized,
+correct-version state file and asserts that the emulator folds it back into the
+range normal emulation can reach. The corruption never changes the file length or
+the state version, so neither of those checks can catch it.
 
 The tests deliberately avoid ticking the emulator with a hostile value in place:
 on an unpatched build some of these values cause an unrecoverable loop or an
@@ -284,6 +297,84 @@ def test_corrupt_ram_bank_index_cannot_write_outside_the_ram_banks():
     written = after[layout.cartridge_ram:layout.cartridge_ram + ALLOCATED_RAM_BANKS * RAM_BANK_SIZE]
     assert written.count(marker) == 0x2000, (
         "only %d of 8192 cartridge-RAM writes landed inside the RAM banks" % written.count(marker)
+    )
+    pyboy.stop(save=False)
+
+
+def test_the_ram_bank_index_names_the_same_bank_to_read_and_to_write():
+    """Read and write must fold an out-of-range bank index the same way.
+
+    The bank register is masked at every use rather than once at assignment, so
+    the read side and the write side each carry their own modulo. If those two
+    bounds differ, a restored index that is legal for neither picks a different
+    cell on the way in than on the way out: the byte is written to one bank and
+    read back from another, and cartridge RAM silently stops holding what was
+    stored in it. Both bounds are memory-safe on their own, which is exactly why
+    a divergence is invisible without this test.
+    """
+    marker = 0x3C
+    rom = build_rom(banks=2, carttype=0x09, ram_size_code=0x03)  # 4 RAM banks
+    pyboy = boot(rom)
+    layout = StateLayout(pyboy, cgb=False, external_ram_count=4)
+
+    blob = save_state(pyboy)
+    blob[layout.ram_bank_selected] = 200
+    blob[layout.ram_bank_enabled] = 1
+    load_state(pyboy, blob)
+
+    pyboy.memory[0xA000] = marker
+    assert pyboy.memory[0xA000] == marker, (
+        "a cartridge RAM byte written at 0xA000 read back as 0x%02X; the read and the "
+        "write disagree about which bank the restored index names" % pyboy.memory[0xA000]
+    )
+    pyboy.stop(save=False)
+
+
+def test_an_rtc_register_cannot_be_selected_on_a_cartridge_without_a_clock():
+    """The RTC register window is only reachable when there is an RTC to reach.
+
+    MBC3 maps values 0x08-0x0C of the RAM bank register onto the clock registers
+    instead of onto a RAM bank. Cartridge types 0x11, 0x12 and 0x13 are MBC3
+    WITHOUT a clock, so the RTC object is None -- and the field is typed, so the
+    call through it is compiled as a direct dereference with no None check. A
+    state file that restores a value inside that window therefore has to be
+    folded out of it, on any cartridge whose clock is absent.
+    """
+    rom = build_rom(banks=2, carttype=0x13, ram_size_code=0x03)  # MBC3+RAM+BATTERY
+    pyboy = boot(rom)
+    layout = StateLayout(pyboy, cgb=False, external_ram_count=4)
+
+    blob = save_state(pyboy)
+    blob[layout.ram_bank_selected] = 0x0A  # an RTC register on a clock-bearing MBC3
+    load_state(pyboy, blob)
+
+    restored = save_state(pyboy)
+    assert restored[layout.ram_bank_selected] < 4, (
+        "RAM bank index 0x%02X survived a state load on an MBC3 cartridge with no "
+        "clock; the write path routes it to a None RTC"
+        % restored[layout.ram_bank_selected]
+    )
+    pyboy.stop(save=False)
+
+
+def test_a_cartridge_without_a_clock_survives_a_write_through_the_rtc_window():
+    """The same defect reached from the live path rather than from a state file.
+
+    ⚠️ On a build without the fix this test FAULTS rather than failing: the RTC
+    register write is compiled to a call through a null pointer inside a
+    ``noexcept nogil`` function, so there is nothing to raise and nothing to
+    catch. A ROM is enough on its own -- no state file is involved.
+    """
+    rom = build_rom(banks=2, carttype=0x13, ram_size_code=0x03)
+    pyboy = boot(rom)
+
+    pyboy.memory[0x4000] = 0x08  # RAM bank register -> RTC register select
+    pyboy.memory[0x0000] = 0x0A  # enable cartridge RAM
+    pyboy.memory[0xA000] = 0x42  # routed to the clock on a cartridge that has none
+
+    layout = StateLayout(pyboy, cgb=False, external_ram_count=4)
+    assert save_state(pyboy)[layout.ram_bank_selected] < 4, (
+        "the live path selected an RTC register on a cartridge with no clock"
     )
     pyboy.stop(save=False)
 

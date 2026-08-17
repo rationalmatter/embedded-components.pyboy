@@ -18,8 +18,9 @@ logger = pyboy.logging.get_logger(__name__)
 RAM_BANKS = 16
 
 # MBC3 maps values 0x08-0x0C of the RAM bank register to the RTC registers instead
-# of to a RAM bank. Those values are produced by the live path and are below
-# RAM_BANKS, so they are safe to index with and must survive a state round trip.
+# of to a RAM bank. Only a cartridge that HAS a clock produces them: on an MBC3
+# without one the field holding the clock is empty, and the field is typed, so a
+# call through it is a bare dereference with no check in front of it.
 RTC_REGISTER_FIRST = 0x08
 RTC_REGISTER_LAST = 0x0C
 
@@ -39,6 +40,16 @@ class BaseMBC:
 
         self.rambank_initialized = False
         self.external_rom_count = len(rombanks)
+        # Every RAM bank index is taken modulo this, and the result indexes an
+        # allocation of RAM_BANKS banks. The bound therefore has to hold for the
+        # modulo to mean anything; it comes from a table in this package rather
+        # than from the cartridge, so this is a guard on future edits to that
+        # table, not on the header.
+        if not 1 <= external_ram_count <= RAM_BANKS:
+            raise PyBoyException(
+                "Cartridge RAM bank count %d is outside the allocated %d banks"
+                % (external_ram_count, RAM_BANKS)
+            )
         self.external_ram_count = external_ram_count
         self.init_rambanks(external_ram_count)
 
@@ -80,15 +91,20 @@ class BaseMBC:
     def load_state(self, f, state_version):
         # A state file is untrusted input. Both bank registers are used directly as
         # array indices, so a restored value has to be brought back into the range
-        # the live path can produce. The masks below are no-ops for every value a
-        # real run can write, and the ROM one matches how the hardware wraps a bank
-        # select modulo the number of banks actually on the cartridge.
+        # the live path can produce. Each mask below is the SAME bound the live
+        # assignment sites apply, computed from the same cartridge metadata, so it
+        # is a no-op for every value a real run can write; the ROM one also matches
+        # how the hardware wraps a bank select modulo the banks actually present.
         self.rombank_selected = f.read() % self.external_rom_count
         rambank_selected = f.read()
-        if RTC_REGISTER_FIRST <= rambank_selected <= RTC_REGISTER_LAST:
+        if self.rtc_enabled and RTC_REGISTER_FIRST <= rambank_selected <= RTC_REGISTER_LAST:
+            # The clock registers. Only a cartridge carrying a clock can select
+            # them, and only such a cartridge has one to read them from -- so they
+            # must survive a round trip here and must NOT be admitted anywhere
+            # else, where the write path would call through an empty field.
             self.rambank_selected = rambank_selected
         else:
-            self.rambank_selected = rambank_selected % RAM_BANKS
+            self.rambank_selected = rambank_selected % self.external_ram_count
         self.rambank_enabled = f.read()
         self.memorymodel = f.read()
         self.load_ram(f)
@@ -163,8 +179,11 @@ class BaseMBC:
                 return self.rtc.getregister(self.rambank_selected)
             else:
                 # Defence in depth: the assignment sites already keep this below
-                # RAM_BANKS, but this is a raw index into the RAM allocation.
-                return self.rambanks[self.rambank_selected % RAM_BANKS, address - 0xA000]
+                # the bank count, but this is a raw index into the RAM allocation.
+                # It must be the SAME modulus the write side uses, or an index the
+                # assignment sites did not produce names one bank on the way in and
+                # another on the way out.
+                return self.rambanks[self.rambank_selected % self.external_ram_count, address - 0xA000]
         # else:
         #     logger.error("Reading address invalid: %0.4x", address)
 
