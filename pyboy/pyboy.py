@@ -324,8 +324,8 @@ class PyBoy:
 
         Example:
         ```python
-        >>> pyboy.sound.ndarray.shape # 801 samples, 2 channels (stereo)
-        (801, 2)
+        >>> pyboy.sound.ndarray.shape # 800 samples, 2 channels (stereo)
+        (800, 2)
         >>> pyboy.sound.ndarray
         array([[0, 0],
                [0, 0],

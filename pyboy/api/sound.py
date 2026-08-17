@@ -149,8 +149,8 @@ class Sound:
 
         Example:
         ```python
-        >>> pyboy.sound.ndarray.shape # 401 samples, 2 channels (stereo)
-        (801, 2)
+        >>> pyboy.sound.ndarray.shape # 800 samples, 2 channels (stereo)
+        (800, 2)
         >>> pyboy.sound.ndarray
         array([[0, 0],
                [0, 0],
@@ -166,6 +166,12 @@ class Sound:
             Sound data in `ndarray` of bytes with shape given by sample rate
         """
         if self.mb.sound.emulate:
-            return self.raw_ndarray[: self.mb.sound.audiobuffer_head]
+            # `audiobuffer_head` counts int8 SAMPLES in the flat buffer, but
+            # `raw_ndarray` is reshaped to (audiobuffer_length // 2, 2), so one
+            # row is two samples. Slicing the rows with the flat head asked for
+            # more rows than the array has and silently returned all of them,
+            # including the trailing row of headroom that the current frame
+            # never wrote. Two samples per row, so the row count is head // 2.
+            return self.raw_ndarray[: self.mb.sound.audiobuffer_head // 2]
         else:
             raise utils.PyBoyFeatureDisabledError("Sound is not enabled!")
