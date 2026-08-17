@@ -15,6 +15,10 @@ logger = pyboy.logging.get_logger(__name__)
 
 VIDEO_RAM = 8 * 1024  # 8KB
 OBJECT_ATTRIBUTE_MEMORY = 0xA0
+# ROWS visible scanlines plus 10 lines of VBLANK. LY counts 0-153.
+LINES_PER_FRAME = 154
+# STAT bits 0-1 hold the mode. Only 0-3 exist.
+STAT_MODE_MASK = 0b11
 
 
 def rgb_to_bgr(color):
@@ -194,19 +198,24 @@ class LCD:
                 elif self._STAT._mode == 0:  # HBLANK
                     self.clock_target += 206
 
-                    # Recorded for API
-                    bx, by = self.getviewport()
-                    wx, wy = self.getwindowpos()
-                    self._scanlineparameters[self.LY][0] = bx
-                    self._scanlineparameters[self.LY][1] = by
-                    self._scanlineparameters[self.LY][2] = wx + 7
-                    self._scanlineparameters[self.LY][3] = wy
-                    self._scanlineparameters[self.LY][4] = self._LCDC.tiledata_select
+                    # There is no scanline to draw above ROWS. The live state machine
+                    # only ever enters mode 0 with LY <= 143, but a loaded state can
+                    # pair any LY with any mode, and both `_scanlineparameters` and
+                    # the screen buffer are indexed by LY without a bounds check.
+                    if self.LY < ROWS:
+                        # Recorded for API
+                        bx, by = self.getviewport()
+                        wx, wy = self.getwindowpos()
+                        self._scanlineparameters[self.LY][0] = bx
+                        self._scanlineparameters[self.LY][1] = by
+                        self._scanlineparameters[self.LY][2] = wx + 7
+                        self._scanlineparameters[self.LY][3] = wy
+                        self._scanlineparameters[self.LY][4] = self._LCDC.tiledata_select
 
-                    self.renderer.scanline(self, self.LY)
-                    self.renderer.scanline_sprites(
-                        self, self.LY, self.renderer._screenbuffer, self.renderer._screenbuffer_attributes, False
-                    )
+                        self.renderer.scanline(self, self.LY)
+                        self.renderer.scanline_sprites(
+                            self, self.LY, self.renderer._screenbuffer, self.renderer._screenbuffer_attributes, False
+                        )
                     if self.LY < 143:
                         self.next_stat_mode = 2
                     else:
@@ -303,7 +312,10 @@ class LCD:
 
         if state_version >= 5:
             self._STAT.load_state(f, state_version)
-            self.LY = f.read()
+            # LY counts 0-153 on hardware. It is used as a raw index into
+            # `_scanlineparameters` and the screen buffer, so an out-of-range value
+            # from an untrusted state file has to be folded back into that range.
+            self.LY = f.read() % (LINES_PER_FRAME)
             self.LYC = f.read()
 
         self.SCY = f.read()
@@ -328,7 +340,8 @@ class LCD:
             if not self.cgb and _cgb:
                 raise PyBoyException("Loading state which *is* CGB-mode, but PyBoy *is not* in CGB mode!")
             self.cgb = _cgb
-            self.speed_shift = f.read()
+            # Used as a shift distance. Only 0 (normal) and 1 (CGB double speed) exist.
+            self.speed_shift = f.read() & 0b1
             if state_version >= 13:
                 self.frame_done = f.read()
                 self.first_frame = f.read()
@@ -341,7 +354,10 @@ class LCD:
             # NOTE: speed_shift because they are using in externally in mb
             self._cycles_to_interrupt = (self.clock_target - self.clock) << self.speed_shift
             self._cycles_to_frame = (FRAME_CYCLES - self.clock) << self.speed_shift
-            self.next_stat_mode = f.read()
+            # Only modes 0-3 exist. An out-of-range mode from an untrusted state file
+            # both shifts by an undefined amount in set_mode() and leaves the LCD
+            # state machine with no matching branch, which never completes a frame.
+            self.next_stat_mode = f.read() & STAT_MODE_MASK
 
             if self.cgb:
                 for n in range(VIDEO_RAM):
@@ -404,6 +420,8 @@ class STATRegister:
         return 0
 
     def set_mode(self, mode):
+        # `1 << (mode + 3)` below is undefined for a mode outside 0-3.
+        mode &= STAT_MODE_MASK
         if self._mode == mode:
             # Mode already set
             return 0
@@ -986,14 +1004,16 @@ class PaletteIndexRegister:
             return
         self.value = val
         self.hl = val & 0b1
-        self.index = (val >> 1) & 0b11111
+        self.index = (val >> 1) & PALETTE_INDEX_MASK
         self.auto_inc = (val >> 7) & 0b1
 
     def get(self):
         return self.value
 
     def getindex(self):
-        return self.index
+        # Defence in depth: every caller uses this as a raw index into a
+        # 32-entry palette array.
+        return self.index & PALETTE_INDEX_MASK
 
     def shouldincrement(self):
         if self.auto_inc:
@@ -1008,13 +1028,18 @@ class PaletteIndexRegister:
         f.write(self.hl)
 
     def load_state(self, f, state_version):
+        # `index` selects one of CGB_NUM_PALETTES * 4 palette entries and is used as a
+        # raw array index. The live path can only produce 0-31; mask the restored
+        # value to the same range. `auto_inc` and `hl` are single bits on hardware.
         self.value = f.read()
-        self.auto_inc = f.read()
-        self.index = f.read()
-        self.hl = f.read()
+        self.auto_inc = f.read() & 0b1
+        self.index = f.read() & PALETTE_INDEX_MASK
+        self.hl = f.read() & 0b1
 
 
 CGB_NUM_PALETTES = 8
+# CGB_NUM_PALETTES palettes of 4 colors each, so indices 0-31.
+PALETTE_INDEX_MASK = 0b11111
 
 
 class PaletteColorRegister:

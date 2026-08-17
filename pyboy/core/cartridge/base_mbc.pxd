@@ -12,6 +12,9 @@ from pyboy.utils cimport IntIOInterface
 
 cdef Logger logger
 
+cdef int RAM_BANKS
+cdef uint16_t RTC_REGISTER_FIRST, RTC_REGISTER_LAST
+
 cdef class BaseMBC:
     cdef str gamename
     cdef uint8_t[:, :] rombanks

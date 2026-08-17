@@ -15,6 +15,8 @@ cdef uint64_t MAX_CYCLES
 cdef Logger logger
 
 cdef uint64_t CYCLES_512HZ
+cdef uint16_t SOUND_PERIOD_MASK
+cdef int WAVETABLE_FRAMES, WAVETABLE_BYTES, MAX_VOLUME_SHIFT
 
 cdef class Sound:
     cdef int64_t volume

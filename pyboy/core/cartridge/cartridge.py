@@ -23,7 +23,10 @@ def load_cartridge(gamerom_file, ram_file, rtc_file):
         raise PyBoyException("Cartridge header checksum mismatch!")
 
     # WARN: The following table doesn't work for MBC2! See Pan Docs
-    external_ram_count = int(EXTERNAL_RAM_TABLE[rombanks[0, 0x0149]])
+    ram_size_code = rombanks[0, 0x0149]
+    if ram_size_code not in EXTERNAL_RAM_TABLE:
+        raise PyBoyException("Cartridge RAM size invalid: 0x%0.2x" % ram_size_code)
+    external_ram_count = int(EXTERNAL_RAM_TABLE[ram_size_code])
 
     carttype = rombanks[0, 0x0147]
     cartinfo = CARTRIDGE_TABLE.get(carttype, None)

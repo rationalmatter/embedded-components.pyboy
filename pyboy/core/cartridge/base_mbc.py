@@ -12,6 +12,17 @@ from .rtc import RTC
 
 logger = pyboy.logging.get_logger(__name__)
 
+# Number of 8KB cartridge RAM banks we allocate. The largest cartridge RAM size in
+# the wild is 128KB, and allocating the maximum unconditionally keeps the Cython
+# code simple. Every index into `rambanks` has to stay below this.
+RAM_BANKS = 16
+
+# MBC3 maps values 0x08-0x0C of the RAM bank register to the RTC registers instead
+# of to a RAM bank. Those values are produced by the live path and are below
+# RAM_BANKS, so they are safe to index with and must survive a state round trip.
+RTC_REGISTER_FIRST = 0x08
+RTC_REGISTER_LAST = 0x0C
+
 
 class BaseMBC:
     def __init__(self, rombanks, ram_file, rtc_file, external_ram_count, carttype, sram, battery, rtc_enabled):
@@ -38,7 +49,11 @@ class BaseMBC:
         self.memorymodel = 0
         self.rambank_enabled = False
         self.rambank_selected = 0
-        self.rombank_selected = 1
+        # A cartridge with a single 16KB bank has no bank 1: the hardware mirrors
+        # bank 0 into the switchable window. Without the modulo, the initial value
+        # indexes one bank past the end of `rombanks` until the game happens to
+        # write a bank-select register.
+        self.rombank_selected = 1 % self.external_rom_count
         self.rombank_selected_low = 0
 
         if ram_file is not None and self.battery:
@@ -63,8 +78,17 @@ class BaseMBC:
             self.rtc.save_state(f)
 
     def load_state(self, f, state_version):
-        self.rombank_selected = f.read()
-        self.rambank_selected = f.read()
+        # A state file is untrusted input. Both bank registers are used directly as
+        # array indices, so a restored value has to be brought back into the range
+        # the live path can produce. The masks below are no-ops for every value a
+        # real run can write, and the ROM one matches how the hardware wraps a bank
+        # select modulo the number of banks actually on the cartridge.
+        self.rombank_selected = f.read() % self.external_rom_count
+        rambank_selected = f.read()
+        if RTC_REGISTER_FIRST <= rambank_selected <= RTC_REGISTER_LAST:
+            self.rambank_selected = rambank_selected
+        else:
+            self.rambank_selected = rambank_selected % RAM_BANKS
         self.rambank_enabled = f.read()
         self.memorymodel = f.read()
         self.load_ram(f)
@@ -97,7 +121,9 @@ class BaseMBC:
         self.rambank_initialized = True
         # In real life the values in RAM are scrambled on initialization.
         # Allocating the maximum, as it is easier in Cython. And it's just 128KB...
-        self.rambanks = memoryview(array.array("B", [0] * (8 * 1024 * 16))).cast("B", shape=(16, 8 * 1024))
+        self.rambanks = memoryview(array.array("B", [0] * (8 * 1024 * RAM_BANKS))).cast(
+            "B", shape=(RAM_BANKS, 8 * 1024)
+        )
 
     def getgamename(self, rombanks):
         # Title was originally 0x134-0x143.
@@ -133,10 +159,12 @@ class BaseMBC:
             if not self.rambank_enabled:
                 return 0xFF
 
-            if self.rtc_enabled and 0x08 <= self.rambank_selected <= 0x0C:
+            if self.rtc_enabled and RTC_REGISTER_FIRST <= self.rambank_selected <= RTC_REGISTER_LAST:
                 return self.rtc.getregister(self.rambank_selected)
             else:
-                return self.rambanks[self.rambank_selected, address - 0xA000]
+                # Defence in depth: the assignment sites already keep this below
+                # RAM_BANKS, but this is a raw index into the RAM allocation.
+                return self.rambanks[self.rambank_selected % RAM_BANKS, address - 0xA000]
         # else:
         #     logger.error("Reading address invalid: %0.4x", address)
 
@@ -163,9 +191,9 @@ class ROMOnly(BaseMBC):
         if 0x2000 <= address < 0x4000:
             if value == 0:
                 value = 1
-            self.rombank_selected = value & 0b1
+            self.rombank_selected = (value & 0b1) % self.external_rom_count
             logger.debug("Switching bank 0x%0.4x, 0x%0.2x", address, value)
         elif 0xA000 <= address < 0xC000:
-            self.rambanks[self.rambank_selected, address - 0xA000] = value
+            self.rambanks[self.rambank_selected % self.external_ram_count, address - 0xA000] = value
         # else:
         #     logger.debug("Unexpected write to 0x%0.4x, value: 0x%0.2x", address, value)

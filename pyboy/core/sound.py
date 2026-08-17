@@ -22,6 +22,15 @@ logger = pyboy.logging.get_logger(__name__)
 
 CYCLES_512HZ = 8192
 
+# Registers NR13/NR14 (and the wave-channel equivalents) hold an 11-bit period.
+SOUND_PERIOD_MASK = 0x7FF
+# The square-wave channels step through 8 frames of the selected duty cycle.
+WAVETABLE_FRAMES = 8
+# The wave channel's sample memory is 16 bytes of 2 nibbles each.
+WAVETABLE_BYTES = 16
+# Volume codes 0-3 map to shifts 4, 0, 1, 2 - so the shift never exceeds 4.
+MAX_VOLUME_SHIFT = 4
+
 
 class Sound:
     def __init__(self, volume, emulate, sample_rate, cgb):
@@ -301,7 +310,10 @@ class Sound:
             left_sample = 0
             right_sample = 0
 
-        if self.audiobuffer_head >= self.audiobuffer_length:
+        # Two samples are written per call, so the guard has to leave room for both.
+        # The live path only ever produces an even head, but a restored state can
+        # place it on the last byte of the buffer.
+        if self.audiobuffer_head + 1 >= self.audiobuffer_length:
             logger.critical("Buffer overrun! %d of %d", self.audiobuffer_head, self.audiobuffer_length)
             return
         self.audiobuffer[self.audiobuffer_head] = left_sample
@@ -362,7 +374,12 @@ class Sound:
             self.wavechannel.load_state(file, state_version)
             self.noisechannel.load_state(file, state_version)
         elif state_version >= 14:
-            self.audiobuffer_head = file.read_64bit()
+            # sample() writes a stereo pair at `head` and `head + 1` and then advances
+            # by two, so only an even head below the buffer length is reachable live.
+            audiobuffer_head = file.read_64bit()
+            if audiobuffer_head % 2 or audiobuffer_head >= self.audiobuffer_length:
+                audiobuffer_head = 0
+            self.audiobuffer_head = audiobuffer_head
             _samples_per_frame = file.read_64bit()
             if not _samples_per_frame == self.samples_per_frame:
                 raise PyBoyAssertException(
@@ -371,12 +388,18 @@ class Sound:
                     self.samples_per_frame,
                 )
             # self.samples_per_frame = _samples_per_frame
-            self.cycles_per_sample = float(struct.unpack("d", bytes([file.read() for _ in range(8)]))[0])
+            # tick() advances cycles_target by this on every sample; a non-positive
+            # or non-finite value from an untrusted state file never terminates.
+            cycles_per_sample = float(struct.unpack("d", bytes([file.read() for _ in range(8)]))[0])
+            if not cycles_per_sample > 0 or cycles_per_sample != cycles_per_sample:
+                cycles_per_sample = float(FRAME_CYCLES) / self.samples_per_frame
+            self.cycles_per_sample = cycles_per_sample
 
             for n in range(self.audiobuffer_length):
                 self.audiobuffer[n] = file.read()
 
-            self.speed_shift = file.read()
+            # Used as a shift distance. Only 0 (normal) and 1 (CGB double speed) exist.
+            self.speed_shift = file.read() & 0b1
             self.cycles_target = float(struct.unpack("d", bytes([file.read() for _ in range(8)]))[0])
             self.cycles_target_512Hz = float(struct.unpack("d", bytes([file.read() for _ in range(8)]))[0])
             self._cycles_to_interrupt = (
@@ -556,14 +579,18 @@ class ToneChannel:
         file.write_64bit(self.volume)
 
     def load_state(self, file, state_version):
-        self.wave_duty = file.read()
+        # A state file is untrusted input. `wave_duty` and `waveframe` are used as
+        # raw indices into the 4x8 wave table and `period` drives a `while` loop that
+        # never terminates for a non-positive value, so restored values are folded
+        # back into the ranges the live path can produce.
+        self.wave_duty = file.read() & 0b11
         self.init_length_timer = file.read()
 
         self.envelope_volume = file.read()
         self.envelope_direction = file.read()
         self.envelope_pace = file.read()
 
-        self.sound_period = file.read_16bit()
+        self.sound_period = file.read_16bit() & SOUND_PERIOD_MASK
         self.length_enable = file.read()
 
         self.enable = file.read()
@@ -571,7 +598,9 @@ class ToneChannel:
         self.envelopetimer = file.read_64bit()
         self.periodtimer = file.read_64bit()
         self.period = file.read_64bit()
-        self.waveframe = file.read_64bit()
+        if self.period <= 0:
+            self.period = 4 * (0x800 - self.sound_period)
+        self.waveframe = file.read_64bit() % WAVETABLE_FRAMES
         self.volume = file.read_64bit()
 
 
@@ -670,10 +699,12 @@ class SweepChannel(ToneChannel):
         ToneChannel.load_state(self, file, state_version)
         self.sweep_pace = file.read()
         self.sweep_direction = file.read()
-        self.sweep_magnitude = file.read()
+        # `shadow >> sweep_magnitude` is undefined for a shift wider than the type,
+        # and a shadow outside 0-0x7FF makes sweep() compute a non-positive period.
+        self.sweep_magnitude = file.read() & 0b111
         self.sweeptimer = file.read_64bit()
         self.sweepenable = file.read()
-        self.shadow = file.read_64bit()
+        self.shadow = file.read_64bit() & SOUND_PERIOD_MASK
 
 
 class WaveChannel:
@@ -817,21 +848,28 @@ class WaveChannel:
         file.write_64bit(self.volumeshift)
 
     def load_state(self, file, state_version):
-        for n in range(16):
+        for n in range(WAVETABLE_BYTES):
             self.wavetable[n] = file.read()
 
         self.dacpow = file.read()
         self.init_length_timer = file.read()
         self.volreg = file.read()
-        self.sound_period = file.read_16bit()
+        self.sound_period = file.read_16bit() & SOUND_PERIOD_MASK
         self.length_enable = file.read()
 
         self.enable = file.read()
         self.lengthtimer = file.read_64bit()
         self.periodtimer = file.read_64bit()
         self.period = file.read_64bit()
-        self.waveframe = file.read_64bit()
+        if self.period <= 0:
+            self.period = 2 * (0x800 - self.sound_period)
+        # `waveframe // 2` indexes the 16-byte wave table, and `sample >> volumeshift`
+        # is undefined for a shift wider than the type. The live path keeps waveframe
+        # in 0-31 and volumeshift in 0-4.
+        self.waveframe = file.read_64bit() % (WAVETABLE_BYTES * 2)
         self.volumeshift = file.read_64bit()
+        if not 0 <= self.volumeshift <= MAX_VOLUME_SHIFT:
+            self.volumeshift = MAX_VOLUME_SHIFT
 
 
 class NoiseChannel:
@@ -975,9 +1013,9 @@ class NoiseChannel:
         self.envelope_volume = file.read()
         self.envelope_direction = file.read()
         self.envelope_pace = file.read()
-        self.clkpow = file.read()
-        self.regwid = file.read()
-        self.clkdiv = file.read()
+        self.clkpow = file.read() & 0x0F
+        self.regwid = file.read() & 0b1
+        self.clkdiv = file.read() & 0b111
         self.length_enable = file.read()
 
         self.enable = file.read()
@@ -985,6 +1023,10 @@ class NoiseChannel:
         self.periodtimer = file.read_64bit()
         self.envelopetimer = file.read_64bit()
         self.period = file.read_64bit()
+        if self.period <= 0:
+            # tick() loops until periodtimer goes positive; a non-positive period
+            # from an untrusted state file never terminates.
+            self.period = self.DIVTABLE[self.clkdiv] << self.clkpow
         self.shiftregister = file.read_64bit()
         self.lfsrfeed = file.read_64bit()
         self.volume = file.read_64bit()
