@@ -2,11 +2,12 @@
 # License: See LICENSE.md file
 # GitHub: https://github.com/Baekalfen/PyBoy
 
+import math
 import struct
 import time
 
 import pyboy
-from pyboy.utils import STATE_VERSION, IntIOWrapper
+from pyboy.utils import STATE_VERSION, IntIOWrapper, PyBoyException
 
 logger = pyboy.logging.get_logger(__name__)
 
@@ -42,9 +43,20 @@ class RTC:
 
     def load_state(self, f, state_version):
         if state_version <= 12:
-            self.timezero = int(struct.unpack("f", bytes([f.read() for _ in range(4)]))[0])
+            timezero = struct.unpack("f", bytes([f.read() for _ in range(4)]))[0]
         else:
-            self.timezero = struct.unpack("d", bytes([f.read() for _ in range(8)]))[0]
+            timezero = struct.unpack("d", bytes([f.read() for _ in range(8)]))[0]
+        # The .rtc sidecar is untrusted input, and every byte pattern is a valid
+        # IEEE-754 double -- including the non-finite ones. `timezero` is
+        # subtracted from wall-clock time and the result is converted to an int
+        # in latch_rtc(); converting a NaN or an infinity to a C integer is
+        # undefined behaviour once this module is compiled, and the `int()` on
+        # the pre-13 path raises before that. A clock offset written by a real
+        # run is always finite, so this only rejects a file that is already
+        # corrupt.
+        if not math.isfinite(timezero):
+            raise PyBoyException("RTC file is corrupt: clock offset is not a finite number")
+        self.timezero = int(timezero) if state_version <= 12 else timezero
         self.halt = f.read()
         self.day_carry = f.read()
 
