@@ -19,12 +19,24 @@ requires-python = ">=3.9"
 
 dependencies = [
     "numpy",
-    "pysdl2",
-    "pysdl2-dll",
 ]
 
 [project.optional-dependencies]
+# SDL2 backs the `SDL2` window plugin and its sound output. It is not needed to
+# run the emulator: the `null` window has no display or audio backend, and both
+# `import pyboy` and constructing `PyBoy(rom, window="null")` complete without
+# SDL2 present — `pyboy/plugins/window_sdl2.py` imports it inside `enabled()`,
+# so the module itself still imports. Declaring it here rather than as a hard
+# requirement keeps `pip install pyboy` from pulling a bundled SDL2 binary into
+# environments that will never open a window (headless scripting, CI, and
+# embedders that drive the emulator through their own display path).
+sdl2 = [
+    "pysdl2",
+    "pysdl2-dll",
+]
 all = [
+    "pysdl2",
+    "pysdl2-dll",
     "pyopengl",
     "glfw",
     "PyOpenAL",
