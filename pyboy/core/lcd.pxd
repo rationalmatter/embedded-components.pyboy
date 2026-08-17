@@ -266,8 +266,12 @@ cdef class PaletteIndexRegister:
     cdef int load_state(self, IntIOInterface, int) except -1
 
 cdef class PaletteColorRegister:
-    cdef uint16_t[8 * 4] palette_mem
-    cdef uint32_t[8 * 4] palette_mem_rgb
+    # The dimension is written out rather than as `8 * 4` (8 palettes of 4
+    # colours): a memoryview taken over one of these arrays makes the compiler
+    # fold the declared dimension into an integer, and it cannot fold an
+    # expression — see pyboy/plugins/debug.py's use of `palette_mem_rgb`.
+    cdef uint16_t[32] palette_mem
+    cdef uint32_t[32] palette_mem_rgb
     cdef PaletteIndexRegister index_reg
 
     cdef uint32_t cgb_to_rgb(self, uint16_t, uint8_t) noexcept nogil
