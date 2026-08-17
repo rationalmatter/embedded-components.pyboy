@@ -157,7 +157,7 @@ class PyBoy:
 
         _log_level(log_level)
 
-        logger.debug("Cython compilation status: %s", cython_compiled)
+        logger.debug(f"Cython compilation status: {cython_compiled}")
 
         if "bootrom_file" in kwargs:
             logger.error(
@@ -271,7 +271,7 @@ class PyBoy:
 
         for k, v in kwargs.items():
             if k not in defaults and k not in plugin_manager_keywords:
-                logger.error("Unknown keyword argument: %s", k)
+                logger.error(f"Unknown keyword argument: {k}")
                 raise KeyError(f"Unknown keyword argument: {k}")
 
         # Performance measures
@@ -639,7 +639,7 @@ class PyBoy:
                 if self.gamerom:
                     state_path = self.gamerom + ".state"
                     if not os.path.isfile(state_path):
-                        logger.error("State file not found: %s", state_path)
+                        logger.error(f"State file not found: {state_path}")
                         continue
                     with open(state_path, "rb") as f:
                         self.mb.load_state(IntIOWrapper(f))
@@ -1199,7 +1199,7 @@ class PyBoy:
             gamerom_paths = [gamerom_file_no_ext + ".sym", gamerom_file_no_ext + rom_ext + ".sym"]
         for sym_path in [self.symbols_file] + gamerom_paths:
             if sym_path and os.path.isfile(sym_path):
-                logger.info("Loading symbol file: %s", sym_path)
+                logger.info(f"Loading symbol file: {sym_path}")
                 with open(sym_path) as f:
                     for _line in f.readlines():
                         line = _line.strip()
@@ -1226,7 +1226,7 @@ class PyBoy:
                             self.rom_symbols[bank][addr].append(sym_label)
                             self.rom_symbols_inverse[sym_label] = (bank, addr)
                         except ValueError:
-                            logger.warning("Skipping .sym line: %s", line.strip())
+                            logger.warning(f"Skipping .sym line: {line.strip()}")
         return self.rom_symbols
 
     def _lookup_symbol(self, symbol):
@@ -1318,7 +1318,7 @@ class PyBoy:
             raise ValueError("Hook already registered for this bank and address.")
         self.mb.breakpoint_add(bank, addr)
         bank_addr_opcode = (bank & 0xFF) << 24 | (addr & 0xFFFF) << 8 | (opcode & 0xFF)
-        logger.debug("Adding hook for opcode %08x", bank_addr_opcode)
+        logger.debug(f"Adding hook for opcode {bank_addr_opcode:08x}")
         self._hooks[bank_addr_opcode] = (callback, context)
 
     def hook_deregister(self, bank, addr):

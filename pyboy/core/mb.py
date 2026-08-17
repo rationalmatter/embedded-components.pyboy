@@ -39,16 +39,16 @@ class Motherboard:
             logger.info("Boot-ROM file provided")
 
         self.cartridge = cartridge.load_cartridge(gamerom_file, ram_file, rtc_file)
-        logger.debug("Cartridge started:\n%s", str(self.cartridge))
+        logger.debug(f"Cartridge started:\n{self.cartridge}")
 
         self.bootrom = bootrom.BootROM(bootrom_file, self.cartridge.cgb)
         if self.bootrom.cgb:
-            logger.debug("Boot ROM type auto-detected to %s", ("CGB" if self.bootrom.cgb else "DMG"))
+            logger.debug(f'Boot ROM type auto-detected to {"CGB" if self.bootrom.cgb else "DMG"}')
             cgb = cgb or True
 
         if cgb is None:
             cgb = self.cartridge.cgb
-            logger.debug("Cartridge type auto-detected to %s", ("CGB" if self.cartridge.cgb else "DMG"))
+            logger.debug(f'Cartridge type auto-detected to {"CGB" if self.cartridge.cgb else "DMG"}')
 
         self.timer = timer.Timer()
         self.serial = serial.Serial()
@@ -200,7 +200,7 @@ class Motherboard:
         if opcode is not None:
             # Breakpoint hit
             addr = pc
-            logger.debug("Breakpoint reached: %02x:%04x %02x", bank, addr, opcode)
+            logger.debug(f"Breakpoint reached: {bank:02x}:{addr:04x} {opcode:02x}")
             self.breakpoint_waiting = (bank & 0xFF) << 24 | (addr & 0xFFFF) << 8 | (opcode & 0xFF)
             logger.debug("Breakpoint waiting: %08x", self.breakpoint_waiting)
             return (bank, addr, opcode)

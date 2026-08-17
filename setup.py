@@ -16,26 +16,16 @@ if not CYTHON:
     exit(0)
 
 from Cython.Build import cythonize  # noqa
-from Cython.Compiler import DebugFlags, Errors  # noqa
 from Cython.Distutils import build_ext as _build_ext  # noqa
 
-
-def patched_error(position, message):
-    if message == "Python object cannot be passed as a varargs parameter":
-        # We ignore this error to pass PyObject* to logging
-        return
-    else:
-        # print("Errors.error:", repr(position), repr(message)) ###
-        if position is None:
-            raise Errors.InternalError(message)
-        err = Errors.CompileError(position, message)
-        if DebugFlags.debug_exception_on_error:
-            raise Exception(err)  # debug
-        Errors.report_error(err)
-        return err
-
-
-Errors.error = patched_error
+# NOTE: this build used to monkeypatch Cython's private ``Errors.error`` to
+# swallow "Python object cannot be passed as a varargs parameter", which is
+# what the compiler says when a Python string is handed to the C varargs
+# logging methods. No call site does that any more (string values are
+# formatted into the message before logging — see pyboy/logging/logging.pyx),
+# so the patch is gone: the compiler's own diagnostic is the guard against
+# reintroducing it, and it fires on any Cython version rather than depending
+# on one exact message string.
 
 
 class build_ext(_build_ext):

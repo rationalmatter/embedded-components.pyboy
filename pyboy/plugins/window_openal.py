@@ -75,7 +75,7 @@ class WindowOpenAL(PyBoyWindowPlugin):
                 self.sound_paused = False
             except Exception as e:
                 self.sound_support = False
-                logger.warning("OpenAL initialization failed: %s", str(e))
+                logger.warning(f"OpenAL initialization failed: {e}")
         else:
             self.sound_support = False
 
@@ -88,7 +88,7 @@ class WindowOpenAL(PyBoyWindowPlugin):
         if self.sound_support and not self.sound_paused:
             processed = c_int()
             al.alGetSourcei(self.source, al.AL_BUFFERS_PROCESSED, processed)
-            logger.debug("Buffers processed: %s", processed.value)
+            logger.debug(f"Buffers processed: {processed.value}")
 
             if processed:
                 free_buffers = (c_uint * MAX_SOUND_BUFFERS)()
@@ -113,12 +113,12 @@ class WindowOpenAL(PyBoyWindowPlugin):
 
             queued = c_int()
             al.alGetSourcei(self.source, al.AL_BUFFERS_QUEUED, queued)
-            logger.debug("Buffers queued: %s", queued.value)
+            logger.debug(f"Buffers queued: {queued.value}")
 
             # Get current source state
             state = c_int()
             al.alGetSourcei(self.source, al.AL_SOURCE_STATE, state)
-            logger.debug("source state %s", state.value)
+            logger.debug(f"source state {state.value}")
             if (
                 (state.value == al.AL_STOPPED) or (state.value == al.AL_INITIAL) or (state.value == al.AL_PAUSED)
             ):  # and queued.value > SOUND_PREBUFFER_THRESHOLD:
