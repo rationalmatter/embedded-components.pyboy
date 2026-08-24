@@ -137,7 +137,7 @@ class BaseMBC:
         self.rambank_initialized = True
         # In real life the values in RAM are scrambled on initialization.
         # Allocating the maximum, as it is easier in Cython. And it's just 128KB...
-        self.rambanks = memoryview(array.array("B", [0] * (8 * 1024 * RAM_BANKS))).cast(
+        self.rambanks = memoryview(array.array("B", bytes(8 * 1024 * RAM_BANKS))).cast(
             "B", shape=(RAM_BANKS, 8 * 1024)
         )
 

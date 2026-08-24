@@ -277,7 +277,7 @@ def double_to_uint64_ceil(val):
 
 import array
 def malloc(n):
-    return array.array('B', [0]*(n))
+    return array.array('B', bytes(n))
 
 def free(buffer):
     del(buffer)

@@ -31,8 +31,8 @@ def rgb_to_bgr(color):
 
 class LCD:
     def __init__(self, cgb, cartridge_cgb, color_palette, cgb_color_palette, randomize=False):
-        self.VRAM0 = array("B", [0] * VIDEO_RAM)
-        self.OAM = array("B", [0] * OBJECT_ATTRIBUTE_MEMORY)
+        self.VRAM0 = array("B", bytes(VIDEO_RAM))
+        self.OAM = array("B", bytes(OBJECT_ATTRIBUTE_MEMORY))
         self.disable_renderer = False
 
         if randomize:
@@ -483,15 +483,15 @@ class Renderer:
         self.buffer_dims = (ROWS, COLS)
 
         # Init buffers as white
-        self._screenbuffer_raw = array("B", [0x00] * (ROWS * COLS * 4))
-        self._screenbuffer_attributes_raw = array("B", [0x00] * (ROWS * COLS))
-        self._tilecache_raw = array("B", [0x00] * (TILES * 8 * 8 * 2))
-        self._spritecache_raw = array("B", [0x00] * (TILES * 8 * 8 * 2))
+        self._screenbuffer_raw = array("B", bytes(ROWS * COLS * 4))
+        self._screenbuffer_attributes_raw = array("B", bytes(ROWS * COLS))
+        self._tilecache_raw = array("B", bytes(TILES * 8 * 8 * 2))
+        self._spritecache_raw = array("B", bytes(TILES * 8 * 8 * 2))
         self.sprites_to_render = array("i", [0] * 10)
 
         # Allocate both cache 0 and 1. Even on DMG, where tilecache[0] is only used.
-        self._tilecache_state = array("B", [0] * TILES * 2)
-        self._spritecache_state = array("B", [0] * TILES * 2)
+        self._tilecache_state = array("B", bytes(TILES * 2))
+        self._spritecache_state = array("B", bytes(TILES * 2))
         self.clear_cache()
 
         self._screenbuffer = memoryview(self._screenbuffer_raw).cast("I", shape=(ROWS, COLS))
@@ -836,7 +836,7 @@ class Renderer:
 class CGBLCD(LCD):
     def __init__(self, cgb, cartridge_cgb, color_palette, cgb_color_palette, randomize=False):
         LCD.__init__(self, cgb, cartridge_cgb, color_palette, cgb_color_palette, randomize=False)
-        self.VRAM1 = array("B", [0] * VIDEO_RAM)
+        self.VRAM1 = array("B", bytes(VIDEO_RAM))
 
         self.vbk = VBKregister()
         self.bcps = PaletteIndexRegister()
